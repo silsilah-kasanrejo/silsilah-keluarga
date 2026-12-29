@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Silsilah Keluarga</title>
+<style>
+:root{color-scheme:light;--bg:#f3f7f4;--card:#fff;--ink:#18271f;--mute:#5b6c62;--line:#c5d5cb;--daun:#1f6b47;--on:#fff;--merah:#a32d3f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101a15;--card:#18261f;--ink:#e4efe8;--mute:#9bb0a3;--line:#34493d;--daun:#78cfa2;--on:#0c1b13;--merah:#f08a9a}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header,main{max-width:900px;margin:auto;padding:16px}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+h1{font:700 1.6rem Georgia,serif;margin:0}h2{font:700 1.15rem Georgia,serif;margin:24px 0 8px}
+button{font:inherit;padding:6px 12px;border:1px solid var(--daun);border-radius:6px;background:var(--daun);color:var(--on);cursor:pointer}
+button.alt{background:none;color:var(--daun)}a{color:var(--daun)}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;background:var(--card);padding:14px;border:1px solid var(--line);border-radius:8px}
+label{display:grid;gap:3px;color:var(--mute);font-size:.85rem}
+input,select{font:inherit;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+ul{list-style:none;margin:0;padding:0}ul ul{margin-left:8px;padding-left:14px;border-left:2px solid var(--line)}
+.org{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0}
+.mati{border-style:dashed}.org small{display:block;color:var(--mute)}.putus{color:var(--merah)}
+.org button{padding:2px 8px;margin:4px 4px 0 0;font-size:.8rem}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Silsilah Keluarga</h1><div><span id="siapa"></span> <button id="auth">Masuk dengan Google</button></div></header>
+<main>
+<p id="info">Masuk dengan akun Google untuk melihat dan mengisi silsilah Anda.</p>
+<div id="app" hidden>
+<h2 id="judul">Tambah anggota</h2>
+<form id="fo">
+<label>Nama<input name="nama" required></label>
+<label>Tanggal lahir<input type="date" name="lahir"></label>
+<label>Alamat<input name="alamat"></label>
+<label>Status<select name="status"><option>Hidup</option><option>Meninggal</option></select></label>
+<label>Pekerjaan<input name="pekerjaan"></label>
+<label>Ayah<select name="ayah"></select></label>
+<label>Ibu<select name="ibu"></select></label>
+<div><button>Simpan anggota</button> <button type="button" class="alt" id="batal">Batal</button></div>
+</form>
+<h2>Catat pernikahan</h2>
+<form id="fn">
+<label>Pasangan 1<select name="a" required></select></label>
+<label>Pasangan 2<select name="b" required></select></label>
+<label>Tanggal menikah<input type="date" name="tanggal"></label>
+<div><button>Simpan pernikahan</button></div>
+</form>
+<h2>Pohon keluarga</h2>
+<input id="cari" placeholder="Cari nama" aria-label="Cari nama">
+<ul id="pohon"></ul>
+</div>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,addDoc,updateDoc,onSnapshot,writeBatch} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// GANTI dengan konfigurasi proyek Firebase Anda (lihat README)
+const config={apiKey:"AIzaSyAkdmc8-UW7W33fTcwC6FoMboW9-a5Uq7U",authDomain:"silsilah-keluarga-ce5bf.firebaseapp.com",projectId:"silsilah-keluarga-ce5bf",appId:"1:564844519843:web:35b208384c44ea848bfa16"};
+
+const app=initializeApp(config),auth=getAuth(app),db=getFirestore(app);
+const $=id=>document.getElementById(id),fo=$("fo"),fn=$("fn");
+let orang=[],nikah=[],uid=null,edit=null,stop=[];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const cari=id=>orang.find(o=>o.id===id);
+const col=n=>collection(db,"users",uid,n);
+const ref=(n,id)=>doc(db,"users",uid,n,id);
+const gagal=e=>alert("Gagal: "+e.message);
+const mati=o=>o?.status==="Meninggal";
+
+$("auth").onclick=()=>(uid?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider())).catch(gagal);
+onAuthStateChanged(auth,u=>{
+  stop.forEach(f=>f());stop=[];orang=[];nikah=[];uid=u?.uid??null;reset();
+  $("app").hidden=!u;$("info").hidden=!!u;
+  $("siapa").textContent=u?.displayName??"";
+  $("auth").textContent=u?"Keluar":"Masuk dengan Google";
+  if(!u){$("pohon").innerHTML="";return}
+  const pantau=(n,set)=>onSnapshot(col(n),s=>{set(s.docs.map(d=>({id:d.id,...d.data()})));gambar()},gagal);
+  stop=[pantau("orang",x=>orang=x),pantau("nikah",x=>nikah=x)];
+});
+
+// Status pernikahan dihitung otomatis: kematian selalu memutus
+function statusNikah(n){
+  if(mati(cari(n.a))||mati(cari(n.b)))return "Terputus (meninggal)";
+  return n.cerai?"Cerai":"Menikah";
+}
+function isiPilihan(){
+  const opsi='<option value="">-</option>'+[...orang].sort((a,b)=>a.nama.localeCompare(b.nama)).map(o=>`<option value="${o.id}">${esc(o.nama)}</option>`).join("");
+  for(const s of [fo.ayah,fo.ibu,fn.a,fn.b]){const v=s.value;s.innerHTML=opsi;s.value=v}
+}
+function kartu(o){
+  const peta=o.alamat?`<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.alamat)}">${esc(o.alamat)}</a>`:"-";
+  return `<div class="org ${mati(o)?"mati":""}"><b>${esc(o.nama)}</b>
+  <small>Lahir: ${esc(o.lahir||"-")} | ${esc(o.status)} | ${esc(o.pekerjaan||"-")}</small><small>Alamat: ${peta}</small>
+  <button class="alt" data-ubah="${o.id}">Ubah</button><button class="alt" data-hapus="${o.id}">Hapus</button></div>`;
+}
+function simpul(o,sudah){
+  if(sudah.has(o.id))return `<li><small>${esc(o.nama)} (sudah tampil)</small></li>`;
+  sudah.add(o.id);
+  const anak=orang.filter(x=>x.ayah===o.id||x.ibu===o.id).sort((a,b)=>(a.lahir||"").localeCompare(b.lahir||""));
+  const tampil=new Set();
+  const daftar=l=>l.length?`<ul>${l.map(x=>{tampil.add(x.id);return simpul(x,sudah)}).join("")}</ul>`:"";
+  let h="<li>"+kartu(o);
+  for(const n of nikah.filter(n=>n.a===o.id||n.b===o.id)){
+    const p=cari(n.a===o.id?n.b:n.a);if(!p)continue;
+    const st=statusNikah(n);
+    h+=`<ul><li><small class="${st==="Menikah"?"":"putus"}">${st}${n.tanggal?", menikah "+esc(n.tanggal):""}
+    ${mati(o)||mati(p)?"":`<button class="alt" data-cerai="${n.id}">${n.cerai?"Rujuk":"Cerai"}</button>`}
+    <button class="alt" data-batalnikah="${n.id}">Hapus pernikahan</button></small>${kartu(p)}`;
+    sudah.add(p.id);
+    h+=daftar(anak.filter(x=>x.ayah===p.id||x.ibu===p.id))+"</li></ul>";
+  }
+  return h+daftar(anak.filter(x=>!tampil.has(x.id)))+"</li>";
+}
+function gambar(){
+  isiPilihan();
+  const q=$("cari").value.trim().toLowerCase();
+  if(q){$("pohon").innerHTML=orang.filter(o=>o.nama.toLowerCase().includes(q)).map(o=>`<li>${kartu(o)}</li>`).join("")||"<li>Nama tidak ditemukan.</li>";return}
+  const punyaOrtu=o=>o&&(cari(o.ayah)||cari(o.ibu));
+  const akar=orang.filter(o=>!punyaOrtu(o)&&!nikah.some(n=>(n.a===o.id&&punyaOrtu(cari(n.b)))||(n.b===o.id&&punyaOrtu(cari(n.a)))));
+  const jml=o=>nikah.filter(n=>n.a===o.id||n.b===o.id).length;
+  akar.sort((a,b)=>jml(b)-jml(a)||(a.lahir||"").localeCompare(b.lahir||""));
+  const sudah=new Set();
+  $("pohon").innerHTML=akar.map(o=>sudah.has(o.id)?"":simpul(o,sudah)).join("")||"<li>Belum ada anggota. Mulai dari leluhur tertua.</li>";
+}
+$("cari").oninput=gambar;
+
+// Cegah seseorang menjadi leluhur bagi dirinya sendiri
+function keturunan(id,dari,cek=new Set()){
+  if(!id||cek.has(id))return false;
+  if(id===dari)return true;
+  cek.add(id);const o=cari(id);
+  return !!o&&(keturunan(o.ayah,dari,cek)||keturunan(o.ibu,dari,cek));
+}
+function reset(){edit=null;fo.reset();$("judul").textContent="Tambah anggota"}
+$("batal").onclick=reset;
+fo.onsubmit=e=>{
+  e.preventDefault();
+  const d=Object.fromEntries(new FormData(fo));d.nama=d.nama.trim();
+  if(!d.nama)return;
+  if(edit&&(keturunan(d.ayah,edit)||keturunan(d.ibu,edit)))return alert("Ayah/ibu tidak boleh diri sendiri atau keturunannya.");
+  if(d.ayah&&d.ayah===d.ibu)return alert("Ayah dan ibu tidak boleh sama.");
+  (edit?updateDoc(ref("orang",edit),d):addDoc(col("orang"),d)).catch(gagal);
+  reset();
+};
+fn.onsubmit=e=>{
+  e.preventDefault();
+  const d=Object.fromEntries(new FormData(fn));
+  if(d.a===d.b)return alert("Pilih dua orang berbeda.");
+  if(nikah.some(n=>(n.a===d.a&&n.b===d.b)||(n.a===d.b&&n.b===d.a)))return alert("Pernikahan ini sudah tercatat.");
+  addDoc(col("nikah"),{...d,cerai:false}).catch(gagal);fn.reset();
+};
+$("pohon").onclick=e=>{
+  const d=e.target.dataset;
+  if(d.ubah){const o=cari(d.ubah);reset();edit=o.id;for(const k of ["nama","lahir","alamat","status","pekerjaan","ayah","ibu"])fo[k].value=o[k]||"";$("judul").textContent="Ubah data "+o.nama;fo.scrollIntoView()}
+  if(d.cerai){const n=nikah.find(x=>x.id===d.cerai);updateDoc(ref("nikah",n.id),{cerai:!n.cerai}).catch(gagal)}
+  if(d.batalnikah&&confirm("Hapus catatan pernikahan ini?")){const b=writeBatch(db);b.delete(ref("nikah",d.batalnikah));b.commit().catch(gagal)}
+  if(d.hapus&&confirm("Hapus anggota ini beserta catatan pernikahannya?")){
+    const b=writeBatch(db),id=d.hapus;
+    b.delete(ref("orang",id));
+    nikah.filter(n=>n.a===id||n.b===id).forEach(n=>b.delete(ref("nikah",n.id)));
+    orang.forEach(o=>{const u={};if(o.ayah===id)u.ayah="";if(o.ibu===id)u.ibu="";if(Object.keys(u).length)b.update(ref("orang",o.id),u)});
+    b.commit().catch(gagal);
+  }
+};
+</script>
+</body>
+</html>
